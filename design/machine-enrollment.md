@@ -19,7 +19,7 @@ Let a headless machine become a principal of its own, approved once by a signed-
 
 [device-sign-in](device-sign-in.md) lets a person sign a headless client in from another screen, but what it produces stands for that person: device tokens carry the user's `sub` and a `did`, and stop when the user loses access. Some things need an identity of their own that outlives anyone's session and is authorized separately from its owner: a build node, a registry agent, a relay, or a self-hosted server.
 Today the provider has no `client_credentials` grant and no `private_key_jwt`. Every client is static config (`oidc.clients`), the provider only runs when that list is non-empty, and `Provider.Authenticate` refuses any token whose `client_id` isn't a configured client (see [spec/oidc.md](../spec/oidc.md)).
-[wanix-linking](wanix-linking.md) needs much of the same machinery (a key registered at approval, `private_key_jwt`, client credentials, and clients stored in the database), and its open issues already ask for it to be split into hankoid proposals. This is the generic part: it says nothing about Wanix, subdomains, tunnels, or delegated user tokens.
+This is generic to hankoid: it says nothing about any particular consumer, such as a registry, tunnel, or relay, or about delegated user tokens.
 
 Goals:
 
@@ -265,7 +265,7 @@ hankoid machine token build1 --resource https://grid.example.com/registry --scop
 
 ## Rationale
 
-- **Its own enrollment endpoints, not an extended device grant.** [wanix-linking](wanix-linking.md) sketches putting a JWK on device authorization and getting tokens back. That makes the result look like a user's device and mixes two principals in one grant. Separate endpoints keep the device grant's meaning unchanged and make the machine's independence visible in the protocol.
+- **Its own enrollment endpoints, not an extended device grant.** Putting a JWK on device authorization and getting tokens back would make the result look like a user's device and mixes two principals in one grant. Separate endpoints keep the device grant's meaning unchanged and make the machine's independence visible in the protocol.
 - **Not RFC 7591.** General dynamic registration lets anyone mint clients with arbitrary metadata. Here registration is human-approved, the client shape is fixed, and its permissions come from a profile.
 - **No enrollment code.** Every poll already carries a fresh proof from the enrolled key, so a bearer secret on top adds storage and hashing without adding security. Keying by thumbprint also makes a stolen user code useless for redemption: approval doesn't hand anything to whoever holds the code.
 - **A proof on start too.** Without it, anyone could start enrollments for someone else's public key and hold its slot.
@@ -322,6 +322,5 @@ What's new: anyone can start an enrollment (rate limited, and each one needs a k
 
 ## Open issues
 
-- Should [wanix-linking](wanix-linking.md) build a linked server's own identity on this, and add delegated user tokens as a separate proposal? If so, it should depend on this one and drop its device-grant key registration.
 - Should `machine` live at the repo root or under `credhelper/`?
 - Is `max_per_user` enough, or does a profile also need a total cap?
