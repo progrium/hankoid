@@ -532,3 +532,10 @@ Changes made after a security review of this repo's code:
 
 The optional Postgres store sketched under "Keys and statelessness" was built for authorization codes only, by [oidc-postgres-store](oidc-postgres-store.md); `oidc_clients`, `oidc_keys` and `oidc_access_tokens` weren't.
 [device-sign-in](device-sign-in.md) added the device code and refresh token grants, public clients, and resources, so web clients still get no refresh tokens but device clients do.
+
+### 2026-12-01: demo
+
+A walkthrough and a scripted version, in [demo/README.md](../demo/README.md#sign-in-to-a-web-app). The Done criteria's manual listmonk sign-in was waived for lack of a record; this is the recorded one.
+
+- **Walkthrough:** run hankoid with Postgres from `demo/hankoid.yaml` and the bundled web app `demo/rp`. Signed out, "Sign in with hankoid" lands on `/signin` naming the app. Signed in, it comes straight back with a verified ID token (`iss`, `aud`, `sub`, `email`) and userinfo. Sign out goes through `/oidc/logout` with the ID token hint and ends the Hanko session.
+- **Scripted:** `TestOIDCProviderDemo` in `demo`, with the browser played by an HTTP client holding a session Hanko's admin API made.

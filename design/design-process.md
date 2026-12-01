@@ -79,3 +79,12 @@ None: the check job only reads the repository, and the tool writes only the file
 3. Add the CI jobs and `AGENTS.md`.
 4. Convert the existing design docs into proposals, checked against the code.
 5. Move the reference docs into `spec/`, and add `cli.md` and `storage.md`.
+
+## Updates
+
+### 2026-12-01: demo
+
+A walkthrough and a scripted version, in [demo/README.md](../demo/README.md#the-design-tool).
+
+- **Walkthrough:** `list`, `graph`, and `log` on the repository; `new` starts a draft that passes `check`; then an unknown dependency, a dependency by issue number, or `status: implemented` without `branch: [main]` each make `check` exit 1 and name the problem.
+- **Scripted:** `TestDesignProcessDemo` in `demo`, in a scratch git repository with a copy of `design/`. It needs no database.
