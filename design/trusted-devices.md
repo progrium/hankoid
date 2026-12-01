@@ -325,7 +325,7 @@ What's new: a key confirmed by a fresh passkey sign-in can list and decide the a
 
 ## Open issues
 
-- Push notifications: how the app learns of a request while closed (APNs and FCM through a relay hankoid trusts, or a per-issuer subscription), and the endpoints to register for them. Its own proposal, once the app exists.
+- Push notifications: how the app learns of a request while closed (APNs and FCM through a relay hankoid trusts, or a per-issuer subscription), and the endpoints to register for them. On hold in [approval-push](approval-push.md); while the app is open, [account-management](account-management.md) adds long polling to the pending list.
 - Platform attestation (App Attest, Android Key Attestation): should an issuer be able to require proof that a key is hardware-backed and user-verification-gated, and record that assurance?
 - Signing in with the app: using an authenticator for login or CIBA needs a new capability kind and its own proposal.
 - Should a resource be able to require a decision on an authenticator other than one belonging to the requesting user's own account, for setups where `self_approval` is on?
