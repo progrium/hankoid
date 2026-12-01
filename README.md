@@ -1,6 +1,6 @@
 # hankoid
 
-[Hanko](https://github.com/teamhanko/hanko) with a frontend: a sign-in page, an admin web UI generated from Hanko's admin OpenAPI spec, and an OpenID Connect provider so other apps can sign users in with Hanko. See [NOTES.md](./NOTES.md) for how the spec becomes UI, [oidc/README.md](./oidc/README.md) for running the OIDC provider, [oidc/PLAN.md](./oidc/PLAN.md) for its design, and [gateway/README.md](./gateway/README.md) for the built-in 9P gateway.
+[Hanko](https://github.com/teamhanko/hanko) with a frontend: a sign-in page, an admin web UI generated from Hanko's admin OpenAPI spec, and an OpenID Connect provider so other apps can sign users in with Hanko. This README is the operator's guide. [spec/](./spec/README.md) describes hankoid as built (config, commands, the OIDC provider, the 9P gateway, stored state, and how the admin UI is generated), and [design/](./design/README.md) holds the proposals that explain why, and the process for changing it.
 
 ## Layout
 
@@ -27,77 +27,37 @@
   - `version`: prints the hankoid and Hanko versions. It replaces upstream's, which depends on a file missing from the published module.
   - `oidc genkey [-o file]`: generates an RSA signing key for the OIDC provider.
   - `login URL`, `cred get URL`, `logout URL`: sign a machine in to a resource with device sign-in, and print its `Authorization` header as a credential helper (see [Device sign-in](#device-sign-in)).
+  - `oidc migrate`: creates or updates the `hankoid` schema for `oidc.store: postgres`.
   - `dev`: only in `-tags dev` builds.
+  - All the commands and their flags are in [spec/cli.md](./spec/cli.md).
+- `design/`: proposals for changes to hankoid's design, and the process they follow ([design/README.md](./design/README.md)).
+- `spec/`: hankoid as built ([spec/README.md](./spec/README.md)).
+- `tools/design`: the tool that lists and checks proposals: `go run ./tools/design list`, `go run ./tools/design check`.
 
 ## Configuration
 
-Everything is read from the Hanko config file (`--config`, default `./config/config.yaml`). Hanko ignores keys it doesn't know, so hankoid adds its own: `server.frontend` and the top-level `oidc` and `gateway`. Everything else is plain Hanko config.
+Everything is read from the Hanko config file (`--config`, default `./config/config.yaml`), with environment variables overriding it. Hanko ignores keys it doesn't know, so hankoid adds its own: `server.frontend` and the top-level `oidc` and `gateway`. Everything else is plain Hanko config. The keys, their defaults, the environment variables, and how to set `trusted_proxies` behind a reverse proxy are in [spec/config.md](./spec/config.md).
 
 ```yaml
 server:
-  public:
-    address: ":8000"                 # Hanko default
   admin:
     address: "127.0.0.1:8001"        # keep on loopback: Hanko's admin API has no authentication
   frontend:
-    address: "127.0.0.1:8080"        # default when unset
     public_url: "https://auth.example.com"   # externally visible origin; default http://localhost:<port>
     admin_access:                    # who may use /admin; empty denies everyone
-      users:
-        - admin@example.com          # a verified email,
-        - alice                      # a username,
-        - 3c2ad943-586a-4adc-b633-29a00c8bdb56   # or a user ID
-      organization: staff            # and/or members of a Hanko organization (ID or exact name)
-      roles: [admin]                 #   optionally holding one of these role slugs
-    trusted_proxies: [10.0.0.0/8]    # reverse proxies (IPs/CIDRs) whose X-Forwarded-For is believed
+      users: [admin@example.com]
 secrets:
   keys: ["<at least 32 random characters>"]   # Hanko's key; also seals OIDC codes
 session:
   cookie:
     same_site: lax                   # needed for OIDC; Hanko's default is strict
-    secure: true                     # Hanko default; false only for plain-http localhost
 webauthn:
   relying_party:
     id: auth.example.com
     origins: [https://auth.example.com]   # must include public_url for passkeys on /signin
 cors:
   allow_origins: [https://auth.example.com]   # the frontend's origin, for hanko-elements
-oidc:
-  clients: []                        # see "OIDC provider"
 ```
-
-- `public_url` is the origin users see. The OIDC issuer is derived from it (`{public_url}/oidc`), so it must be exactly what browsers and clients use. Plain `http` is only accepted for localhost.
-- `server.frontend.admins` (a plain list) still works as an alias for `admin_access.users`.
-- The frontend proxies to the public and admin addresses. A blank or wildcard host (`:8001`, `0.0.0.0:8001`) is dialed as `127.0.0.1`.
-- The `--frontend-listen` / `--frontend-admin` / `--frontend-public` flags override the file and environment. The admin/public flags take full URLs, which may include a path prefix.
-
-### Environment variables
-
-Environment variables override the file. Lists are comma-separated.
-
-| Variable | Overrides |
-|---|---|
-| `SERVER_PUBLIC_ADDRESS`, `SERVER_ADMIN_ADDRESS`, `SERVER_FRONTEND_ADDRESS` | listen addresses |
-| `SERVER_FRONTEND_PUBLIC_URL` | `server.frontend.public_url` |
-| `SERVER_FRONTEND_ADMINS` | `admin_access.users` |
-| `SERVER_FRONTEND_ADMIN_ACCESS_ORGANIZATION`, `SERVER_FRONTEND_ADMIN_ACCESS_ROLES` | `admin_access.organization`, `.roles` |
-| `SERVER_FRONTEND_TRUSTED_PROXIES` | `server.frontend.trusted_proxies` |
-| `SESSION_COOKIE_SAME_SITE`, `SESSION_COOKIE_SECURE` | `session.cookie.same_site`, `.secure` |
-| `SECRETS_KEYS` | `secrets.keys` |
-| `OIDC_SIGNING_KEY` | `oidc.signing_key` (PEM) |
-| `OIDC_STORE` | `oidc.store` (`memory` or `postgres`) |
-| `OIDC_CLIENTS_<ID>_SECRET` | a client's `secret` (`<ID>` uppercased, non-alphanumerics as `_`) |
-| `OIDC_CLIENTS_<ID>_ACCESS_USERS` | a client's `access.users` |
-| `HANKO_ADMIN_TOKEN` | bearer token the frontend sends to the admin API (not in the file) |
-
-Hanko's own settings follow the same scheme (e.g. `DATABASE_PASSWORD`, `EMAIL_DELIVERY_SMTP_HOST`).
-
-### Client IP and reverse proxies
-
-- The frontend takes the TCP peer as the client IP. If the peer is in `trusted_proxies`, it uses the right-most `X-Forwarded-For` address that isn't itself a trusted proxy.
-- The OIDC rate limiter keys on this IP, and `/signin` shows it in faint grey text in the bottom-right corner, so you can check what the server sees.
-- To find the right value: deploy, open `/signin`, and compare the IP shown with your real one. If it shows a proxy's address, add that proxy (or its range) and check again. Only trust proxies that clients can't bypass; otherwise they can forge `X-Forwarded-For`.
-- **Platforms where the app is only reachable through the platform's proxy** (e.g. Cloudflare Containers, reached only via a Worker): have the proxy *overwrite* `X-Forwarded-For` with the real client IP (on Cloudflare, `CF-Connecting-IP`), and set `trusted_proxies: [0.0.0.0/0, "::/0"]`. Never use that on a host that's directly reachable.
 
 ## Admin access
 
@@ -152,7 +112,7 @@ oidc:
 4. Decide who gets in with `access`. It's evaluated at authorize and again at token time.
 5. Set `session.cookie.same_site: lax`, and a persistent signing key (below).
 
-See [oidc/README.md](./oidc/README.md) for protocol details, the roles claim, key rotation and troubleshooting, and `.local/LISTMONK.md` for a worked example (not committed).
+See [spec/oidc.md](./spec/oidc.md) for protocol details, the roles claim, key rotation and troubleshooting, and `.local/LISTMONK.md` for a worked example (not committed).
 
 **Endpoints:**
 
@@ -176,7 +136,7 @@ See [oidc/README.md](./oidc/README.md) for protocol details, the roles claim, ke
   - `postgres`: codes are random handles for rows in `hankoid.oidc_auth_codes` in Hanko's database (only their SHA-256 is stored), redeemed with one atomic update. Safe across restarts and replicas. The frontend creates the `hankoid` schema at startup (or run `hankoid oidc migrate`); Hanko's migrations never touch it.
   - The token endpoint checks the Hanko session still exists and the user is still allowed, so a sign-out or revoked membership in between invalidates the code.
   - Userinfo does the same check.
-- **Rate limiting** on `/oidc/token` is per client and per IP (see [Client IP](#client-ip-and-reverse-proxies)).
+- **Rate limiting** on `/oidc/token` is per client and per IP (see [Client IP](./spec/config.md#client-ip-and-reverse-proxies)).
 
 **Signing keys:**
 
@@ -225,7 +185,7 @@ oidc:
 - **Codes** are 8 consonants (`BCDF-GHJK`), single use, valid for `code_ttl`. Wrong guesses are rate limited per session and per IP, and polling faster than `interval` gets `slow_down`.
 - **Tokens:** an approved device gets an access token for the resource's audience (with a `did` claim naming the device) and a refresh token. Refresh tokens rotate on every use and are stored only as hashes. Replaying an old one more than 30 seconds after it was rotated signs the device out.
 - **Devices:** users see and remove their devices at `/account/devices` (or `/account/api/devices`). Admins can list and remove anyone's at `/admin/hankoid/devices?user_id=…`. Removing a device stops its refresh token at once, makes introspection and the gateway refuse its access tokens, and closes its open gateway connections.
-- **Resources** (such as 9P servers) check tokens locally against the JWKS, or with introspection, and poll `/oidc/revocations` to close connections of revoked devices. See [oidc/README.md](./oidc/README.md#protected-resources).
+- **Resources** (such as 9P servers) check tokens locally against the JWKS, or with introspection, and poll `/oidc/revocations` to close connections of revoked devices. See [spec/oidc.md](./spec/oidc.md#protected-resources).
 
 On the machine:
 
@@ -237,7 +197,7 @@ hankoid logout wss://files.example.com/9p/files
 
 `hankoid login` finds the issuer and client through the resource's metadata (pass `--issuer` and `--client` for a resource that doesn't publish it). Credentials are kept in `~/.config/hankoid/credentials.json` (mode 0600; `--credentials` or `HANKOID_CREDENTIALS` to change). `hankoid cred get` follows hyper9's credential helper contract, so h9 can use it directly: `h9 --cred 'files.example.com=hankoid cred' --root wss://files.example.com/9p/files`.
 
-To put an existing 9P server behind device sign-in, use the built-in gateway: see [gateway/README.md](./gateway/README.md).
+To put an existing 9P server behind device sign-in, use the built-in gateway: see [spec/gateway.md](./spec/gateway.md).
 
 ## Security
 
@@ -304,7 +264,7 @@ ADMINS=you@example.com docker compose up --build
   - `OIDC_SIGNING_KEY`: PEM signing key for the OIDC provider, e.g. `OIDC_SIGNING_KEY="$(hankoid oidc genkey)"`. Without it a temporary key is generated at each start.
   - `SMTP_HOST` / `SMTP_PORT`: send email through a real SMTP server instead of Mailpit.
   - `PLATFORM`: container platform, default `linux/arm64`. Use `linux/amd64` on x86 hosts. `./dev` sets it from `uname -m`.
-  - `TRUSTED_PROXIES`: see [Client IP](#client-ip-and-reverse-proxies).
+  - `TRUSTED_PROXIES`: see [Client IP](./spec/config.md#client-ip-and-reverse-proxies).
 - Register at http://localhost:8080/signin (the passcode arrives in Mailpit), then open http://localhost:8080/admin/.
 - The compose file is for local use: Mailpit and the defaults aren't production settings. See the [checklist](#security).
 

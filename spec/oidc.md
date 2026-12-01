@@ -1,6 +1,6 @@
-# OIDC provider: operator notes
+# The OIDC provider
 
-Reference for running the OIDC provider. Configuration, setup steps and the production checklist are in the [main README](../README.md#oidc-provider); this page covers how the provider behaves and how to troubleshoot it. The design rationale is in [PLAN.md](./PLAN.md).
+How the OIDC provider, device sign-in, and the contract for protected resources behave, and how to troubleshoot them. Configuration keys are in [config.md](config.md), the tables in [storage.md](storage.md), and setup steps and the production checklist in the [main README](../README.md#oidc-provider). The reasons are in the [oidc-provider](../design/oidc-provider.md), [oidc-postgres-store](../design/oidc-postgres-store.md) and [device-sign-in](../design/device-sign-in.md) proposals.
 
 ## How it uses Hanko
 

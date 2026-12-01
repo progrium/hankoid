@@ -1,6 +1,6 @@
-# Schema → UI rules
+# The admin UI: schema → UI rules
 
-How [webui/admin.html](./webui/admin.html) turns the embedded OpenAPI 3 spec into the admin UI. Each rule is marked:
+How [webui/admin.html](../webui/admin.html) turns the embedded OpenAPI 3 spec into the admin UI. Each rule is marked:
 
 - **generic**: follows from the spec alone and should carry over to other APIs.
 - **heuristic**: a convention guess that happens to fit Hanko's API.
