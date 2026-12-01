@@ -297,3 +297,10 @@ Built in one PR; steps 2 to 4 share a commit because they share the token path. 
 - `device_authorization` takes an optional `resource` (default the client's only one), and `device_name` is cut to 64 characters.
 - The prepared-statement fallback and an `sslmode` warning weren't built; nothing has needed them yet.
 - Not built: email on a new device (Hanko sends hankoid's users' email, through its own templates).
+
+### 2026-12-01: demo
+
+A walkthrough and a scripted version, in [demo/README.md](../demo/README.md#sign-in-a-machine).
+
+- **Walkthrough:** run hankoid with Postgres from `demo/hankoid.yaml`. `hankoid login ws://localhost:8080/9p/files` finds the issuer and client from the resource's metadata and prints a code. Approve it at `/device` in the browser. `hankoid cred get` prints a bearer token, and introspection with the resource's secret says it's active, for alice, with the device's `did`. Remove the device at `/account/devices`: introspection says inactive at once, and a forced refresh exits 1 with "not signed in". Signing in again and running `hankoid logout` removes the device from the machine's side.
+- **Scripted:** `TestDeviceSignInDemo` in `demo`, which approves with the same form POST the confirm page makes.

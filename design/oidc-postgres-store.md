@@ -157,3 +157,10 @@ Built in one PR, steps 1 to 4. Differences from the design above:
 ### 2026-11-09: the migration lock
 
 [device-sign-in](device-sign-in.md) changed migrations to run in one transaction under `pg_advisory_xact_lock`, since a session-level lock isn't safe through a transaction-mode connection pooler.
+
+### 2026-12-01: demo
+
+A walkthrough and a scripted version, in [demo/README.md](../demo/README.md#two-instances-one-code).
+
+- **Walkthrough:** run a second `serve frontend` on the same config and database, and point `demo/rp` at it with `-token-endpoint`, so the browser signs in at one instance and the code is redeemed at the other. The app then replays the code at both, and both answer `invalid_grant`. `psql` shows the code's row in `hankoid.oidc_auth_codes` with `used_at` set.
+- **Scripted:** `TestOIDCPostgresStoreDemo` in `demo`.

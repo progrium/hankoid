@@ -113,3 +113,10 @@ Built as the last step of the device-sign-in PR. Decisions and differences:
 - `path` defaults to the resource audience's path. Defaults: `max_msize` 1 MiB, `max_conns_per_user` 16, `uname` `{username}`.
 - A browser can also get a ticket with its hankoid session cookie and `X-Gateway-UI: 1`, and `origins` lists other origins allowed to connect.
 - The tests run against a small in-process fake 9P server rather than a recorded 9P2000.L.Z session.
+
+### 2026-12-01: demo
+
+A walkthrough and a scripted version, in [demo/README.md](../demo/README.md#9p-through-the-gateway). It uses `demo/ninep`, a tiny 9P2000 server whose only file reads back the identity the connection attached with, and a 9P-over-WebSocket client that gets its token from `hankoid cred get`.
+
+- **Walkthrough:** route `/9p/files` to `ninep serve`. A handshake without a token gets 401 with `resource_metadata`. After `hankoid login`, `ninep cat -uname mallory … whoami` prints `uname=alice`, with `9P-User: alice` on the 101, because the gateway rewrote the Tattach. A connection held open with `ninep hold` closes with 4401 when the device is removed at `/account/devices`, and the next handshake is refused.
+- **Scripted:** `TestBuiltinGatewayDemo` in `demo`.
