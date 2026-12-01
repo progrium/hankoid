@@ -100,7 +100,7 @@ Run the other commands in a second terminal with the same `PATH`.
 1. `go run ./tools/design list` shows every proposal with its status; `--status draft` narrows it.
 2. `go run ./tools/design graph` prints the dependency graph as Mermaid: oidc-provider, then oidc-postgres-store, device-sign-in, and builtin-gateway.
 3. `go run ./tools/design log device-sign-in` shows the commits that changed its status and branch.
-4. In a scratch branch, `go run ./tools/design new demo-widget --title "A demo widget"` creates `design/demo-widget.md` from the template, and `check` passes.
+4. In a scratch branch, `go run ./tools/design new demo-widget --title "A demo widget"` starts a draft named demo-widget from the template, and `check` passes.
 5. Break it: set `depends: [no-such-proposal]`, or `depends: [42]`, or `status: implemented`. Each time `check` exits 1 and names the problem. Undo it and `check` passes again. Delete the draft.
 
 **Scripted:** `TestDesignProcessDemo` does all five steps in a scratch git repository with a copy of `design/`. It doesn't need Postgres.
