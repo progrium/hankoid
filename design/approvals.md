@@ -354,5 +354,5 @@ What's new: a principal that holds a token for a resource with an `approvals` bl
 
 - Should a signed-in browser be able to ask for a grant on a route with `browser: true`? It would need grants bound to a Hanko session instead of a device, and a "Request access" page the gateway links to from its 403.
 - Should approvers get a notification at all? The requester delivering the link is enough for the demo and small teams; email through Hanko's mailer is the obvious next step and needs no push.
-- `user_authentication` (CIBA) and `admin_operation` are future types. Each needs its own proposal: CIBA defines a backchannel grant at the token endpoint, and `admin_operation` needs a way to describe one operation and for the resource to prove it ran it once.
+- `user_authentication` (CIBA) and `admin_operation` are future types. Each needs its own proposal: CIBA, on hold in [ciba](ciba.md), defines a backchannel grant at the token endpoint, and `admin_operation` needs a way to describe one operation and for the resource to prove it ran it once.
 - Is `max_pending_per_requester` enough, or does a resource also need a cap on pending requests across requesters?
