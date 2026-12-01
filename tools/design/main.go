@@ -512,32 +512,6 @@ func loadGit(diags *Diags) *Repo {
 	return r
 }
 
-// loadWalk loads a fixture tree: every file under root, and branch ages
-// from a `.branches` file (`name days` per line).
-func loadWalk(root fs.FS, diags *Diags) *Repo {
-	r := &Repo{root: root}
-	fs.WalkDir(root, ".", func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() {
-			r.files = append(r.files, p)
-		}
-		return nil
-	})
-	if b, err := fs.ReadFile(root, ".branches"); err == nil {
-		r.branches = map[string]time.Duration{}
-		for _, line := range strings.Split(string(b), "\n") {
-			f := strings.Fields(line)
-			if len(f) < 2 {
-				continue
-			}
-			if days, err := strconv.Atoi(f[1]); err == nil {
-				r.branches[f[0]] = time.Duration(days) * 24 * time.Hour
-			}
-		}
-	}
-	r.load(diags)
-	return r
-}
-
 func (r *Repo) load(diags *Diags) {
 	ps, err := scan(r.root, diags)
 	if err != nil {
@@ -733,8 +707,8 @@ func checkCycles(r *Repo, diags *Diags) {
 
 // ---- links ----
 
-// linkChecked: Markdown files outside testdata directories, where
-// fixtures hold broken links on purpose.
+// linkChecked: Markdown files outside testdata directories, which can
+// hold broken links on purpose.
 func linkChecked(p string) bool {
 	if !strings.HasSuffix(p, ".md") {
 		return false

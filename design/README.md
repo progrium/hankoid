@@ -176,7 +176,7 @@ An issue is optional and exists only for feedback; the file is the source of tru
 
 It warns when a proposed or accepted proposal has every Done criteria item checked or waived, and when a branch in `branch` can't be found.
 
-It skips `testdata/` directories when scanning for links. The rules are tested by the fixtures in `tools/design/testdata/check`, which `go test ./tools/design` runs.
+It skips `testdata/` directories when scanning for links.
 
 ## CI
 

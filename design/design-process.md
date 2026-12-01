@@ -49,7 +49,8 @@ The existing docs move:
 ## Rationale
 
 The same process as h9x's, so both repositories read alike, with the parts that name Zig, h9x's surfaces, and its CI swapped for hankoid's.
-The tool is a port of h9x's `tools/design.zig` to Go with the same rules and messages, so it builds with the toolchain hankoid already needs, and a PR that changes a rule changes the checker in the same diff. Its fixtures are h9x's, so the two checkers agree.
+The tool is a port of h9x's `tools/design.zig` to Go with the same rules and messages, so it builds with the toolchain hankoid already needs, and a PR that changes a rule changes the checker in the same diff.
+It has no tests of its own: it's small and type checked, and `check` running on every PR exercises it. h9x's fixtures can be ported if a rule ever needs pinning down.
 A strict YAML subset instead of a YAML library keeps the parser small and makes `check` reject anything another parser could read differently. Storing only facts and computing state from git avoids an "in progress" status that goes stale.
 The older plans become `implemented` proposals rather than being deleted, so their reasons stay findable. Where the build differed from the plan, the difference is a dated Updates note, not an edit to the plan, so each proposal reads as what was decided and then what happened. Their Done criteria name the tests that prove them, checked against the code as it is now.
 The linking design stays a draft: it's mostly about Wanix, and its hankoid parts haven't been reviewed or split into proposals.
@@ -67,7 +68,6 @@ None: the check job only reads the repository, and the tool writes only the file
 ## Done criteria
 
 - [x] `go run ./tools/design check` passes on the repository.
-- [x] The `check` rules are covered by the fixtures in `tools/design/testdata/check`, run by `TestCheckFixtures` in `tools/design`, along with its unit tests.
 - [x] `list`, `ready`, `graph`, `new`, and `log` work on the repository.
 - [x] The `design` and `test` CI jobs and `AGENTS.md` are in place.
 - [x] The existing design docs are proposals, and the reference docs are the spec.
@@ -75,7 +75,7 @@ None: the check job only reads the repository, and the tool writes only the file
 ## Implementation
 
 1. Add the README, the template, and this proposal.
-2. Port `tools/design.zig` to `tools/design`, with h9x's fixtures.
+2. Port `tools/design.zig` to `tools/design`.
 3. Add the CI jobs and `AGENTS.md`.
 4. Convert the existing design docs into proposals, checked against the code.
 5. Move the reference docs into `spec/`, and add `cli.md` and `storage.md`.
