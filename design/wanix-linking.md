@@ -149,14 +149,6 @@ Additive for hankoid: new client authentication methods, grant types, and stored
 - [ ] A refresh without the server's key assertion is refused.
 - [ ] Unlinking revokes every token issued to the server and frees its subdomain after the grace period.
 - [ ] A user signs in to a self-hosted server with a wanix.io account and maps to one local user by (`iss`, `sub`).
-- [ ] A demo in [demo/README.md](../demo/README.md), with a scripted version, `TestWanixLinkingDemo` in `demo`, that plays the browser with an HTTP client like the other demos there. Two hankoids on one machine, each with its own Postgres database: a local wanix.io on `http://wanix.localhost:8080` with its tunnel edge serving `*.wanix.localhost:8443` (`.localhost` names resolve to loopback, so no DNS setup), and a self-hosted `wanix serve` on `http://localhost:8090` that opens no port to the edge.
-  1. `wanix link --name alice-home` prints a code and `http://wanix.localhost:8080/link`. Alice, signed in there, sees the server's name, the subdomain `alice-home`, and the scopes, unticks `files:write`, and approves. The command prints the assigned `alice-home.wanix.localhost`.
-  2. The link shows under Linked servers in wanix.io's account settings, and in the self-hosted admin UI with Unlink.
-  3. `curl http://alice-home.wanix.localhost:8443/` answers from the self-hosted server through the tunnel, and its log shows the edge's signed header. A request to `localhost:8090` with a forged `X-Forwarded-Host` is refused in tunnel mode.
-  4. A refresh with the server's stored refresh token but no `private_key_jwt` assertion is refused; the same refresh with the assertion works.
-  5. "Sign in with wanix.io" on the self-hosted server signs Alice in as its admin. Signing out and in again lands on the same local user, keyed by (`iss`, `sub`).
-  6. `wanix mount <root> ./mnt` lists and reads Alice's wanix.io files; a write is refused, since `files:write` was unticked.
-  7. Unlinking on wanix.io stops the tunnel URL, makes the refresh token and tunnel tokens fail, and leaves `alice-home` in its grace period: another account's `wanix link --name alice-home` is refused.
 
 ## Implementation
 
