@@ -87,7 +87,7 @@ oidc:
 
 An authenticator key is `{"kty":"EC","crv":"P-256","x":…,"y":…}` with `alg` `ES256`, and nothing else: private members, other curves, `x5c`, `jku` and remote key references are refused, as in [machine-enrollment](machine-enrollment.md). The server computes the RFC 7638 thumbprint itself, and the JWS `kid` is that thumbprint. A thumbprint is unique across authenticators and machines, and never reused, even after revocation.
 Every authenticator API call except the signed decision carries a proof in the `Authenticator-Proof` header: a compact JWT with header `{"typ":"hankoid-authenticator+jwt","alg":"ES256","kid":<thumbprint>}` and claims `iss` (the authenticator ID, or the thumbprint before enrollment completes), `aud` (the exact public URL called), `htm` (the HTTP method), `iat`, `exp` and a random `jti` of at least 128 bits. Lifetime, skew, and replay rules are machine-enrollment's, with purpose `authenticator` in `oidc_jwt_replays`, so a replayed proof fails on every replica and after a restart.
-A proof from a revoked authenticator is 401 `authenticator_revoked`; any other failure is 401 `invalid_proof`. No call ever accepts a bearer token or a Hanko session in place of a proof.
+A proof from a revoked authenticator is 401 `authenticator_revoked`; any other failure is 401 `invalid_proof`. No call ever accepts a bearer token or a Hanko session in place of a proof; [account-management](account-management.md) adds bearer tokens for read-only calls only.
 ES256 JWS signatures are the 64-byte `r||s` form; platform keystores return DER, and the reference client and test vectors show the conversion.
 
 ### Enrollment

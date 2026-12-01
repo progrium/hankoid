@@ -4,7 +4,7 @@ title: Account activity, grant management, and live approval lists
 status: draft
 created: 2026-12-01
 authors: [progrium]
-depends: [approvals, trusted-devices]
+depends: [approvals, trusted-devices, native-clients]
 areas: [account, approvals, authenticators, storage, cli]
 branch: []
 ---
@@ -13,7 +13,7 @@ branch: []
 
 ## Abstract
 
-Give people, in the browser and on a trusted device, three things they can't do today: see and end the grants that concern them, read a log of what happened to their account's devices, machines, authenticators, approvals, and grants, and see new approval requests the moment they're made. Grants and activity get JSON APIs under `/account/api/` for the browser and under `/oidc/authenticators/` for authenticators that hold a new `manage` capability, plus an `/account/activity` page. Every new list uses one pagination convention: `{"items": [...], "next_cursor": "..."}`, newest first, with opaque cursors. An authenticator's pending-approvals list gains long polling, `?wait=25&watch=<token>`, which holds the request until the list changes, so an open app shows a new request within a second without push notifications. Lost devices are already handled by [trusted-devices](trusted-devices.md) and aren't changed here.
+Give people, in the browser and on a trusted device, three things they can't do today: see and end the grants that concern them, read a log of what happened to their account's devices, machines, authenticators, approvals, and grants, and see new approval requests the moment they're made. Grants and activity get JSON APIs under `/account/api/` for the browser and under `/oidc/authenticators/` for authenticators that hold a new `manage` capability, plus an `/account/activity` page. Every new list uses one pagination convention: `{"items": [...], "next_cursor": "..."}`, newest first, with opaque cursors. An authenticator's pending-approvals list gains long polling, `?wait=25&watch=<token>`, which holds the request until the list changes, so an open app shows a new request within a second without push notifications. Read-only authenticator calls (the pending list, one request, grants, and activity) also accept an ordinary OIDC access token for a built-in `hankoid-authenticators` resource, so an app can poll without signing a proof, and without a Face ID prompt, on every call. The authenticator's key stays for decisions and every other change. Lost devices are already handled by [trusted-devices](trusted-devices.md) and aren't changed here.
 
 ## Background
 
@@ -82,8 +82,8 @@ A grant, as these APIs show it:
 | `GET /account/api/grants` | Hanko session, same-origin | Grants you can see; filters `state` (`active` default, `ended`, `all`) and `resource` (ID) |
 | `GET /account/api/grants/{id}` | Hanko session, same-origin | One grant |
 | `DELETE /account/api/grants/{id}` | Hanko session, same-origin, CSRF | End it, if `can_end` |
-| `GET /oidc/authenticators/grants` | authenticator with `manage`, proof | The same list, for its user |
-| `GET /oidc/authenticators/grants/{id}` | authenticator with `manage`, proof | One grant |
+| `GET /oidc/authenticators/grants` | authenticator with `manage`, proof or bearer | The same list, for its user |
+| `GET /oidc/authenticators/grants/{id}` | authenticator with `manage`, proof or bearer | One grant |
 | `POST /oidc/authenticators/grants/{id}/end` | authenticator with `manage`, proof | End it, if `can_end` |
 
 Ending is the same operation as **End now** on `/account/approvals`, in one transaction that locks the grant: it sets `ended_at` and `ended_by` and takes effect on the gateway's next request, as approvals defines. Ending an ended or expired grant answers the grant as it is, 200, so a retry after a lost answer succeeds. Ending only takes authority away, so it needs a signed-in session, not a fresh one, as revoking a device does.
@@ -127,11 +127,21 @@ An event is **visible** to the users it's about, which are recorded on the event
 | Method and path | Who | Does |
 |---|---|---|
 | `GET /account/api/activity` | Hanko session, same-origin | Events about you; filters `type` (repeatable, exact or a prefix such as `grant.`), `since`, `until` (RFC 3339) |
-| `GET /oidc/authenticators/activity` | authenticator with `manage`, proof | The same, for its user |
+| `GET /oidc/authenticators/activity` | authenticator with `manage`, proof or bearer | The same, for its user |
 | `GET /account/activity` | Hanko session | Page: the last 30 days, 50 at a time, with a type filter and **Older** link |
 
 `/account/activity` is server-rendered with plain links, like `/account/devices`, and linked from `/account` beside devices and authenticators.
 Events are never edited. The 10-minute sweep deletes them after `oidc.activity.retention`.
+
+### Bearer reads for authenticators
+
+[trusted-devices](trusted-devices.md) requires a proof on every authenticator call. On a phone the key is gated by biometrics, so each proof is a Face ID prompt, and a list that refreshes every few seconds or every long poll can't work that way. Reads therefore also accept a bearer access token; everything that changes state still needs the key.
+
+- When `oidc.authenticators.enabled` is true, hankoid registers a built-in resource with ID `hankoid-authenticators` and audience `{issuer}/authenticators`. A client may list it in `resources` like any configured resource, and its tokens carry that audience. It has no secret and can't be introspected; only hankoid itself accepts it. Configuring a resource with that ID or audience is a startup error.
+- These calls take either a proof or `Authorization: Bearer <token>` together with an `Authenticator: au_…` header naming the authenticator: `GET /oidc/authenticators/approvals` (with or without `wait`), `GET /oidc/authenticators/approvals/{id}`, `GET /oidc/authenticators/grants`, `GET /oidc/authenticators/grants/{id}`, and `GET /oidc/authenticators/activity`.
+- A bearer call is accepted when `Provider.Authenticate` accepts the token for the `hankoid-authenticators` audience (signature, expiry, client, and the device it carries still active), the named authenticator is active, and its user is the token's `sub`. The answer is exactly what a proof from that authenticator would get, capabilities included. A token for any other audience, a mismatched user, or a missing `Authenticator` header is 401 `invalid_token`; a revoked authenticator is 401 `authenticator_revoked`.
+- Every other authenticator call keeps requiring a proof, and a bearer token there is 401 `invalid_proof`: enrollment and its polling, challenges, signed decisions (which are their own proof), and ending a grant.
+- Where the token comes from is up to the client. The [approver-app](approver-app.md) uses refresh tokens from the code flow, which [native-clients](native-clients.md) allows a native client to be configured for. Its sign-in then shows on `/account/devices` like any device, and removing it there ends the app's reads without touching its authenticator.
 
 ### Live pending lists
 
@@ -146,7 +156,7 @@ How a change is noticed:
 
 - Every approvals transition (create, decide, cancel, complete, expire) runs `NOTIFY hankoid_approvals` in its transaction. Each instance holds one `LISTEN` connection and wakes its waiters on a notification, so a request created on one replica wakes waiters on every replica once it commits.
 - A woken waiter recomputes its list, eligibility included, and answers only if the digest differs. It also recomputes every 10 seconds without a notification, which catches changes in Hanko or config that send no notification, and a lost `LISTEN` connection.
-- The proof is checked once, when the request arrives, as for any call. A revocation while waiting is noticed at the next recompute: the waiter answers 401 `authenticator_revoked`.
+- The proof or bearer token is checked once, when the request arrives, as for any call. A revocation of the authenticator, or removal of the token's device, while waiting is noticed at the next recompute: the waiter answers 401 `authenticator_revoked` or `invalid_token`.
 
 Limits:
 
@@ -200,18 +210,19 @@ Grants need no new storage. The pagination cursors and `watch` tokens aren't sto
 - **Long polling, not push or server-sent events.** Push needs a publisher's APNs credential, which a self-hosted hankoid doesn't have; [approval-push](approval-push.md) records that question. SSE needs a stream that outlives proofs, a resume protocol, and buffering in every proxy in between. A long poll is one ordinary request per change or per 30 seconds, authenticated like every other call, works through any proxy, and degrades to plain polling if anything goes wrong.
 - **A `watch` digest, not an event cursor.** The question the app asks is "is my list different", and the list depends on live eligibility, which no event stream knows about. A digest of the list answers that directly, has nothing to resume, and can't skip anything.
 - **`LISTEN`/`NOTIFY` plus a 10-second recompute.** Notifications make a new request show up on other replicas at once. They're lost when a connection drops and don't cover Hanko or config changes, so a slow recompute catches the rest. Neither needs a new table.
-- **Long polling for authenticators only.** The browser page is server-rendered with plain forms and a strict CSP, and someone at a desk refreshes. The phone is where a person waits for a request, and its calls are already authenticated by proofs.
+- **Long polling for authenticators only.** The browser page is server-rendered with plain forms and a strict CSP, and someone at a desk refreshes. The phone is where a person waits for a request.
 - **A `manage` capability, not reusing `approve:*`.** Reading a person's whole activity log is different authority from approving on one resource, and trusted-devices made capabilities fixed at enrollment so a person sees what a device can do. A separate capability keeps an `approve:web` device from reading everything.
 - **No device, machine, or authenticator management from an authenticator.** Those are already managed in the browser, revoking an authenticator is deliberately browser-only in [trusted-devices](trusted-devices.md), and a phone that can remove the person's other devices is a bigger target. Grants are short-lived and ending one only takes authority away.
 - **Activity written in the same transaction.** An audit trail that can miss a change, or record one that rolled back, isn't one. An outbox would only be needed to send events somewhere else, which nothing here does.
 - **Visibility by who an event is about.** Approvers resolve live and can change, so "everyone who could have approved" is neither stable nor small. The people named in the event are.
 - **Unsigned cursors.** Each page is filtered by authorization at read time, so a cursor can't reveal anything. Signing would need a key and a rotation story for no protection.
+- **Bearer tokens for reads, the key for changes.** A biometric-gated key can't sign a proof every 30 seconds without a Face ID prompt each time. A second, unprotected key per authenticator would work, but adds a key type, enrollment fields, and test vectors to trusted-devices for something an access token already does. Reads reveal what the browser would show the same user and change nothing, so a token is enough for them. Decisions, ending grants, and enrollment keep the key, so a stolen token can't approve, deny, or end anything.
 - **No token issuance events.** Machines and devices ask for tokens every few minutes; logging each would bury everything else. The last-used times on devices and machines already show activity.
 
 ## Compatibility
 
 Additive. New routes: `/account/api/grants`, `/account/api/grants/{id}`, `/account/api/activity`, `/account/activity`, `/oidc/authenticators/grants`, `/oidc/authenticators/grants/{id}`, `/oidc/authenticators/grants/{id}/end`, and `/oidc/authenticators/activity`.
-`GET /oidc/authenticators/approvals` gains `wait` and `watch`; without `wait` it answers exactly as [trusted-devices](trusted-devices.md) defines.
+`GET /oidc/authenticators/approvals` gains `wait` and `watch`; without `wait` it answers exactly as [trusted-devices](trusted-devices.md) defines. The read-only authenticator routes accept a bearer token with an `Authenticator` header as well as a proof. A built-in `hankoid-authenticators` resource exists when authenticators are enabled.
 A new capability `manage`. New config `oidc.approvals.max_waiters` and `oidc.activity.retention`.
 One migration adds `oidc_activity`; approvals, device, machine, and authenticator transitions also write to it.
 `hankoid authenticator` gains `grants`, `end-grant`, and `activity`, and `approve --wait` long-polls.
@@ -222,6 +233,7 @@ What's new: a signed-in user, or an authenticator with `manage`, can list grants
 
 - **Information leaks:** grants and events are filtered per object by live authorization, unknown and invisible objects are both 404, and events show IPs only to the users they're about. Free text from requesters never enters an event.
 - **Capability creep:** `manage` is asked for and shown at enrollment, can be unticked, and can't be added later; without it an authenticator can't read activity or grants.
+- **Stolen read tokens:** a bearer token for `hankoid-authenticators` lets its holder read the pending list, grants, and activity its authenticator could, until the token expires or its device is removed at `/account/devices`. It can't decide, end a grant, or enroll, and a token can only name an authenticator of its own user.
 - **Ending grants** needs only a session or a proof because it only removes authority, and follows approvals' rule for who may.
 - **CSRF:** the session `DELETE` is same-origin with the double-submit token; the `GET`s change nothing.
 - **Resource exhaustion:** one wait per authenticator, a per-instance cap, a 30-second maximum, recomputes only on notification or every 10 seconds, and the existing per-key and per-IP rate limits on authenticator calls.
@@ -243,6 +255,7 @@ What's new: a signed-in user, or an authenticator with `manage`, can list grants
 - [ ] Grant visibility and ending: requester, machine owner, decider, current eligible approvers, a removed approver, and an unrelated user; `can_end`; idempotent ending; CSRF on the session `DELETE`; and `manage` required on the authenticator routes: `TestAccountGrants` in `oidc`.
 - [ ] Activity: every listed transition writes exactly one event in its transaction and a rolled-back one writes none, visibility by the users recorded, no free text or secrets in events, type prefixes and time filters, and retention by the sweep: `TestAccountActivity` in `oidc`.
 - [ ] Long polling: an immediate answer without `watch` or with a changed list, a held request answered on a change from another instance, a timeout with an unchanged list, eligibility changes noticed by the recompute, a lost `LISTEN` connection, a newer wait answering the older, `max_waiters`, and revocation while waiting: `TestAuthenticatorLongPoll` in `oidc`.
+- [ ] Bearer reads: a token for `hankoid-authenticators` with the right `Authenticator` header reads the pending list (with and without `wait`), a request, grants, and activity exactly as a proof would; a token for another audience, another user's authenticator, a missing header, a removed device, and a revoked authenticator are refused; and challenges, decisions, ending grants, and enrollment refuse bearer tokens: `TestAuthenticatorBearerReads` in `oidc`.
 - [ ] Write deadlines are cleared only for long-poll requests: `TestLongPollDeadlines` in `frontend`.
 - [ ] Commands: `approve --wait` long-polls and recovers from errors at `interval`, `grants`, `end-grant`, and `activity` with paging: `TestAuthenticatorManageCommands` in `cmd/hankoid`.
 
@@ -252,7 +265,7 @@ What's new: a signed-in user, or an authenticator with `manage`, can list grants
 2. `oidc_activity`, event writing in each transition's transaction, visibility, and the retention sweep.
 3. The grant view, visibility, and ending, shared by `/account/approvals` and the new APIs.
 4. The session APIs and `/account/activity`.
-5. The `manage` capability at enrollment and the authenticator routes for grants and activity.
+5. The `manage` capability at enrollment, the authenticator routes for grants and activity, the built-in `hankoid-authenticators` resource, and bearer reads.
 6. `NOTIFY` in approvals transitions, the `LISTEN` loop, waiters, `wait` and `watch`, and the write-deadline change.
 7. The reference authenticator's commands and client methods.
 8. The demo config, walkthrough, and `TestAccountManagementDemo`.
