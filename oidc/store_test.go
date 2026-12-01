@@ -291,3 +291,45 @@ func TestStoreConfig(t *testing.T) {
 		t.Errorf("postgres store: %v", err)
 	}
 }
+
+// TestMigrateRacesUnlockedCreator: something that creates the schema without the migration lock
+// (an operator's psql, say) while a migrator runs makes the migrator's CREATE SCHEMA IF NOT
+// EXISTS fail with a unique violation when it commits. Migrate retries and finishes.
+func TestMigrateRacesUnlockedCreator(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, "DROP SCHEMA hankoid CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Release()
+	tx, err := other.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "CREATE SCHEMA hankoid"); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		applied []int
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		applied, err := Migrate(ctx, pool)
+		done <- result{applied, err}
+	}()
+	// Let the migrator reach CREATE SCHEMA, where it waits on the uncommitted schema.
+	time.Sleep(300 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	migs, _ := migrations()
+	if r.err != nil || len(r.applied) != len(migs) {
+		t.Fatalf("Migrate = %v, %v; want all %d migrations applied", r.applied, r.err, len(migs))
+	}
+}
