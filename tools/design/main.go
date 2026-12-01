@@ -89,8 +89,12 @@ type Diags struct {
 	Errors, Warnings []string
 }
 
-func (d *Diags) err(format string, args ...any)  { d.Errors = append(d.Errors, fmt.Sprintf(format, args...)) }
-func (d *Diags) warn(format string, args ...any) { d.Warnings = append(d.Warnings, fmt.Sprintf(format, args...)) }
+func (d *Diags) err(format string, args ...any) {
+	d.Errors = append(d.Errors, fmt.Sprintf(format, args...))
+}
+func (d *Diags) warn(format string, args ...any) {
+	d.Warnings = append(d.Warnings, fmt.Sprintf(format, args...))
+}
 
 // ---- frontmatter ----
 
