@@ -4,7 +4,6 @@
 //
 // The tests that need hankoid run when HANKOID_TEST_DATABASE_URL is set, like the store's tests.
 // They create a scratch database next to that one (so the role needs CREATEDB) and drop it after.
-// TestDesignProcessDemo needs only git.
 //
 //	HANKOID_TEST_DATABASE_URL=postgres://… go test -v ./demo
 package demo

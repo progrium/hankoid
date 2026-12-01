@@ -31,7 +31,7 @@
   - `dev`: only in `-tags dev` builds.
   - All the commands and their flags are in [spec/cli.md](./spec/cli.md).
 - `design/`: proposals for changes to hankoid's design, and the process they follow ([design/README.md](./design/README.md)).
-- `demo/`: a hands-on walkthrough of what each implemented proposal built, with a scripted version of each that runs as an end-to-end test ([demo/README.md](./demo/README.md)).
+- `demo/`: a hands-on walkthrough of what each implemented feature proposal built, with a scripted version of each that runs as an end-to-end test ([demo/README.md](./demo/README.md)).
 - `spec/`: hankoid as built ([spec/README.md](./spec/README.md)).
 - `tools/design`: the tool that lists and checks proposals: `go run ./tools/design list`, `go run ./tools/design check`.
 

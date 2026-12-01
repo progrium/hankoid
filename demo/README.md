@@ -1,6 +1,6 @@
 # Demos
 
-Hands-on walkthroughs of what each implemented proposal in [design/](../design/README.md) built, and a scripted version of each that runs headless as an end-to-end test.
+Hands-on walkthroughs of what the implemented feature proposals in [design/](../design/README.md) built, and a scripted version of each that runs headless as an end-to-end test.
 Each proposal's Updates section names its demo; this file has the steps.
 
 | Demo | Proposal | Scripted version |
@@ -9,14 +9,13 @@ Each proposal's Updates section names its demo; this file has the steps.
 | [Two instances, one code](#two-instances-one-code) | [oidc-postgres-store](../design/oidc-postgres-store.md) | `TestOIDCPostgresStoreDemo` |
 | [Sign in a machine](#sign-in-a-machine) | [device-sign-in](../design/device-sign-in.md) | `TestDeviceSignInDemo` |
 | [9P through the gateway](#9p-through-the-gateway) | [builtin-gateway](../design/builtin-gateway.md) | `TestBuiltinGatewayDemo` |
-| [The design tool](#the-design-tool) | [design-process](../design/design-process.md) | `TestDesignProcessDemo` |
 
 ## What's here
 
 - [`hankoid.yaml`](hankoid.yaml): the one config every demo uses. hankoid on http://localhost:8080 with the Postgres store, a web client (`demo-web`), a device client (`demo-cli`), a resource (`files`), and a gateway route to it. Only `alice@example.com` may use them. Its secrets are public: local use only.
 - [`rp/`](rp/main.go): a tiny OIDC web app on http://localhost:9000. It signs in with the code flow and PKCE, verifies the ID token, calls userinfo, and shows what it got. It can also redeem the code at another instance and replay it.
 - [`ninep/`](ninep/main.go): a tiny 9P2000 server whose only file, `whoami`, reads back the identity the connection attached with, and a 9P-over-WebSocket client (`cat`, `hold`) that gets its token from `hankoid cred get`.
-- [`demo_test.go`](demo_test.go) and [`design_test.go`](design_test.go): the scripted versions.
+- [`demo_test.go`](demo_test.go): the scripted versions.
 
 ## Setup
 
@@ -92,18 +91,6 @@ Run the other commands in a second terminal with the same `PATH`.
 6. Remove demo-9p at http://localhost:8080/account/devices. The held connection ends at once with `closed: 4401`, and `ninep cat` now fails the handshake with 401.
 
 **Scripted:** `TestBuiltinGatewayDemo` does steps 1 to 6.
-
-## The design tool
-
-[design-process](../design/design-process.md): proposals with checked frontmatter, and a tool that lists, graphs, and checks them.
-
-1. `go run ./tools/design list` shows every proposal with its status; `--status draft` narrows it.
-2. `go run ./tools/design graph` prints the dependency graph as Mermaid: oidc-provider, then oidc-postgres-store, device-sign-in, and builtin-gateway.
-3. `go run ./tools/design log device-sign-in` shows the commits that changed its status and branch.
-4. In a scratch branch, `go run ./tools/design new demo-widget --title "A demo widget"` starts a draft named demo-widget from the template, and `check` passes.
-5. Break it: set `depends: [no-such-proposal]`, or `depends: [42]`, or `status: implemented`. Each time `check` exits 1 and names the problem. Undo it and `check` passes again. Delete the draft.
-
-**Scripted:** `TestDesignProcessDemo` does all five steps in a scratch git repository with a copy of `design/`. It doesn't need Postgres.
 
 ## Running the scripted demos
 
