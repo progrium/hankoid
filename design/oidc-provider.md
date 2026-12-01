@@ -1,11 +1,23 @@
-# OIDC provider in the frontend: plan
+---
+slug: oidc-provider
+title: An OIDC provider in the frontend
+status: implemented
+created: 2026-11-01
+authors: [progrium]
+depends: []
+areas: [oidc, frontend, admin]
+branch: [main]
+---
 
-> **Status:** implemented. This is the design record; for running it, see [README.md](./README.md) and the [main README](../README.md#oidc-provider). Implemented in `oidc/`, `frontend/access.go`, `frontend/adminapi.go`, and `cmd/hankoid/oidc*.go`. Tests are in `oidc/provider_test.go` (an end-to-end run with go-oidc + oauth2, plus edge cases) and `frontend/*_test.go`. Deviations from the plan are noted below, and in "Security hardening" at the end.
+# Proposal: An OIDC provider in the frontend
 
-Goal: let OIDC clients (relying parties) sign users in with Hanko. Hanko stays unmodified. The provider is a new `oidc` package mounted by the frontend, next to `/signin` and `/admin/`.
+## Abstract
 
-## Why the frontend, not a Hanko fork
+Let OpenID Connect clients (relying parties) sign users in with Hanko, with Hanko unmodified. The provider is an `oidc` package mounted by the frontend at `/oidc/`, next to `/signin` and `/admin/`. It reuses the frontend's sign-in page and session validation, signs tokens with its own RSA key, keeps no state of its own (codes are sealed blobs), and decides who may sign in to each client with a per-client access rule that `/admin` shares.
 
+## Background
+
+Apps such as listmonk, Grafana and Gitea can sign users in with any OpenID Connect provider, and hankoid's users are already in Hanko, which has no provider of its own.
 The original sketch put the provider inside Hanko's public router. Here, Hanko is an imported module and the frontend is a separate HTTP server that already:
 
 - serves a `<hanko-auth>` sign-in page at `/signin?next=…`, on the same origin as everything else;
@@ -28,7 +40,7 @@ That covers almost everything the provider needs from Hanko, without forking:
 
 The upstream code needs no changes and no new database tables, so updating Hanko stays as easy as bumping the module version.
 
-## What a typical client needs
+### What a typical client needs
 
 The baseline is a confidential web app using the authorization-code flow with a standard library such as `coreos/go-oidc/v3`. That library is already in our `go.sum`, as an indirect dependency of Hanko's own SSO.
 
@@ -39,7 +51,9 @@ The baseline is a confidential web app using the authorization-code flow with a 
 - **End session** (optional): `end_session_endpoint` with `id_token_hint`.
 - Clients commonly match users **by email**, so `email_verified` must be accurate.
 
-## 1. Routes and issuer
+## Proposal
+
+### 1. Routes and issuer
 
 Mount everything under `/oidc/` so nothing collides with Hanko's public routes, which the frontend proxies at `/`. Hanko's own `/.well-known/jwks.json` stays untouched.
 
@@ -73,7 +87,7 @@ type Hanko interface {
 - Discovery, JWKS and userinfo get permissive CORS (`Access-Control-Allow-Origin: *`, no credentials).
 - Authorize, token and logout get none.
 
-## 2. Config
+### 2. Config
 
 The provider config is a top-level `oidc` key in the same Hanko config file, next to Hanko's own `saml` and `third_party`. Where the server listens and its public URL stay under `server.frontend`, where the frontend's other server settings already live.
 
@@ -129,7 +143,7 @@ The provider is enabled when `oidc.clients` is non-empty. There's no separate `e
   - The TTLs are positive.
   - `access.roles` requires `access.organization`, and so does `roles_claim: true`. The same check applies to `server.frontend.admin_access`.
 
-### 2a. Who may sign in to a client
+#### 2a. Who may sign in to a client
 
 Each client has an optional `access` block with two kinds of rules, usable separately or together:
 
@@ -148,7 +162,7 @@ oidc:
 
 - **Semantics:**
   - A user is allowed if they match `users` **or** satisfy the organization rule.
-  - The `access` block is **required** (security pass 2). `any_user: true` admits every Hanko user, explicitly, and startup logs it. It can't be combined with `users`/`organization`.
+  - The `access` block is **required**. `any_user: true` admits every Hanko user, explicitly, and startup logs it. It can't be combined with `users`/`organization`.
   - With `access` present but empty, nobody may, mirroring `admins: []`.
 - **Static list (`users`):**
   - Entries are user IDs, usernames or **verified** emails, case-insensitive. This is exactly the matching `server.frontend.admins` uses; extract it from `Auth.IsAdmin` into a shared `matchUser(entries, session)`.
@@ -184,7 +198,7 @@ server:
   - `oidc` imports it from `frontend`, so `frontend` must not import `oidc` (see §5).
   - Matching `organization`: compare against the organization ID, or exactly against its name (case-insensitive name matching was dropped in the security review). `/sessions/validate` returns `id` and `name` but no slug, so "by slug" means by name.
 
-### 2b. A `roles` claim
+#### 2b. A `roles` claim
 
 OIDC Core has no standard claim for roles or groups. Each provider invents one: Keycloak's `realm_access.roles`, Entra ID's `roles`, Okta's and Authentik's `groups`, and so on. Clients that support role mapping let you point them at a claim, e.g. Grafana's `role_attribute_path` (a JMESPath expression) or Gitea's group claim name. So the value of a roles claim depends entirely on whether the client can consume it.
 
@@ -227,7 +241,7 @@ oidc:
 - **Freshness:** a client that only reads roles at sign-in keeps stale roles until the user signs in again. If a client needs faster revocation, keep ID and access token lifetimes short (5 minutes by default). Its own session lifetime is out of our control.
 - **Size:** emit slugs, not full objects. Avoid listing every organization.
 
-### 2c. Hanko session settings
+#### 2c. Hanko session settings
 
 The operator must set these Hanko session settings. They are checked at startup by reading the `session.cookie` section of the same config:
 
@@ -235,7 +249,7 @@ The operator must set these Hanko session settings. They are checked at startup 
 - Cookie mode, not `session.enable_auth_token_header`; a browser redirect only carries cookies.
 - `session.cookie.domain` can usually stay unset. `/signin`, `/oidc/*` and the proxied Hanko API are all served by the frontend, so it's one origin.
 
-## 3. Keys and statelessness
+### 3. Keys and statelessness
 
 **Signing key (RS256).**
 - Configured via `oidc.signing_key_file` / `OIDC_SIGNING_KEY`. The `kid` is the RFC 7638 thumbprint, and it's published at `/oidc/jwks.json`.
@@ -259,7 +273,6 @@ The operator must set these Hanko session settings. They are checked at startup 
 
 **Optional: Postgres as the provider's store.** Not needed for a single instance. These are the tables to add if we later want restart-safe codes, replicas, revocation, or managing clients from the admin UI instead of config.
 
-> **Status:** the authorization-code part is built, as `oidc.store: postgres` (`oidc/pgstore.go`, migrations in `oidc/migrations/`). Differences from the sketch below: `user_id`/`session_id` are `text` (no type coupling to Hanko's IDs), `session_id` is nullable, expiry is checked against the provider's clock like the memory store, and migrations run at startup under an advisory lock as well as through `hankoid oidc migrate`. `oidc_clients`, `oidc_keys` and `oidc_access_tokens` are not built.
 
 - Use the same database as Hanko, but our own schema (`hankoid`) so Hanko's migrations never see or touch them.
 - Migrate with an embedded SQL file run by a new `hankoid migrate oidc` (or as part of `serve`).
@@ -333,7 +346,7 @@ CREATE INDEX ON hankoid.oidc_access_tokens (session_id);
 - At userinfo: verify the token, check `SessionAlive`, then read the user fresh from the admin API.
 - **No refresh tokens** in the first version; typical web-app clients sign in again when their own session ends.
 
-## 4. Endpoints in detail
+### 4. Endpoints in detail
 
 **Discovery** is built from config:
 - `issuer`
@@ -357,7 +370,7 @@ CREATE INDEX ON hankoid.oidc_access_tokens (session_id);
 2. Look up the session with `Hanko.Session(r)`, the existing cookie-forwarding validation.
 3. If there's no session, or `prompt=login`, or the session is older than `max_age`, redirect to `/signin?next=<this authorize URL>`.
    - The existing `safeNext` already blocks open redirects, since only same-origin paths are allowed.
-   - For `prompt=login`, redirect with `prompt` removed, so it doesn't loop. (Built differently: no sign-out on GET; see "Security hardening".)
+   - For `prompt=login`, redirect with `prompt` removed, so it doesn't loop.
    - `prompt=none` with no session → `error=login_required`.
 4. If the client has an `access` block and the user matches neither its `users` list nor its organization rule (§2a) → `error=access_denied`.
 5. Seal a code and redirect with 302 to `redirect_uri?code=…&state=…`.
@@ -389,11 +402,10 @@ CREATE INDEX ON hankoid.oidc_access_tokens (session_id);
 3. If there's no cookie but the hint has a `sid`, delete it via admin `DELETE /users/{sub}/sessions/{sid}`.
 4. Redirect to `post_logout_redirect_uri` if it exactly matches the client's list, appending `state`. Otherwise show a "signed out" page.
 
-## 5. Package layout
+### 5. Package layout
 
 ```
 oidc/
-  PLAN.md
   config.go      // Config, Client, Load from top-level oidc + env, Validate
   keys.go        // signing key load/generate, JWKS, kid thumbprint
   code.go        // seal/open authorization codes (aes_gcm), replay set
@@ -419,7 +431,49 @@ oidc/
 
 **Local dev:** a real client setup for manual testing lives outside this plan (e.g. `.local/LISTMONK.md`).
 
-## 6. Build order
+## Rationale
+
+The reasons for building in the frontend rather than forking Hanko are under Background, and the reasons for a provider-owned signing key are under "Keys and statelessness". The decisions, in short:
+
+- **Deployment:** single instance: codes use sealed blobs plus an in-memory replay set. Tables in a `hankoid` schema are sketched for when restarts or replicas need more, behind an `oidc.store` setting.
+- **Signing key:** provider-owned (rationale in §3). Configure it with `oidc.signing_key_file` or `OIDC_SIGNING_KEY`; it's generated on startup only for dev.
+- **Config location:** a top-level `oidc` key in the Hanko config file. `server.frontend` keeps `address` and `public_url`.
+- **Access:** per-client `access` with a static `users` list and/or an organization rule (`organization` + `roles`). Either rule admits the user. `access` is required; `any_user: true` opens a client to every Hanko user.
+- **Public URL:** a new `server.frontend.public_url`; the issuer is `{public_url}/oidc`.
+- **Admin access:** `/admin` uses the same rule shape, as `server.frontend.admin_access`. The static `users` list bootstraps, organization and roles are optional, and `admins` stays as an alias. An empty rule denies.
+- **Roles claim:** minimal version, a per-client `roles_claim: true` that emits `roles` with slugs from `access.organization`. Name mapping, value mapping and static roles are deferred.
+
+## Compatibility
+
+All additive. Existing frontend routes keep working: `/oidc/*` is new and only served when `oidc.clients` is non-empty, and Hanko's own `/.well-known/jwks.json` is untouched.
+`frontend.LoadServerConfig` becomes `frontend.LoadConfig`, and `frontend.Session` gains `SessionID` and `Organizations`.
+`server.frontend.admins` and `SERVER_FRONTEND_ADMINS` stay as aliases for `admin_access.users`.
+Operators who enable the provider must set `session.cookie.same_site: lax` and a persistent signing key.
+
+## Security
+
+The provider issues tokens that clients trust to sign users in, so the risks are a client accepting a token it shouldn't, a code or token being replayed, and open redirects.
+Redirect URIs are matched exactly and errors only redirect once the redirect URI is validated; `/signin?next=` only takes same-origin paths.
+Codes are single use, short lived, PKCE-bound when a challenge is sent, and tied to the Hanko session; the token endpoint re-checks the session and the access rule.
+ID tokens are signed with a key separate from Hanko's session key and published at their own JWKS, so neither token type can stand in for the other.
+Who may sign in is decided per client by `access`, and `/admin` uses the same rule, denying everyone when it's empty.
+The hardening pass in Updates covers the rest: vendored scripts, the admin API on loopback, logout CSRF, typed tokens, and config checks.
+
+## Done criteria
+
+- [x] A real go-oidc and `oauth2` client signs in end to end, verifies the ID token, and calls userinfo: `TestEndToEnd` in `oidc`.
+- [x] Authorize refuses unknown clients and redirect URIs without redirecting, and handles `prompt=login` and `prompt=none`: `TestAuthorizeErrors` in `oidc`.
+- [x] Access by organization and role, the roles claim, and a membership revoked between authorize and token: `TestAccessAndRoles` in `oidc`.
+- [x] Token errors: wrong secret, PKCE mismatch and downgrade, expired and replayed codes, a session ended in between: `TestTokenErrors` in `oidc`.
+- [x] Config validation and startup checks: `TestConfigValidation` in `oidc`.
+- [x] Logout is CSRF-safe and `id_token_hint` is checked: `TestLogoutCSRF` and `TestLogoutHintChecks` in `oidc`.
+- [x] The token endpoint's rate limit, and `X-Forwarded-For` only from trusted proxies: `TestRateLimiterAndProxies` in `oidc`, `TestClientIP` and `TestSigninShowsClientIP` in `frontend`.
+- [x] `/admin` with `admin_access`, the `admins` alias, and empty meaning deny: `TestAccessRule` and `TestFrontend` in `frontend`.
+- [x] A Hanko upgrade can't silently add a colliding `oidc` key: `TestHankoConfigHasNoOIDCKey` in `oidc`.
+- [x] The vendored scripts match their recorded hashes: `TestVendorHashes` in `webui`.
+- [~] A manual sign-in with a real client (listmonk). Waived: done by hand against a local setup, with nothing committed to record it.
+
+## Implementation
 
 1. **Shared access rule and admin access.** `frontend.AccessRule`, `server.frontend.admin_access` with the `admins` alias, and `Session.Organizations`, which `/admin` now needs too. Done first because it's useful on its own and `oidc` builds on it.
 2. **Config.** `server.frontend.public_url` (with default and env override) in `frontend.LoadConfig` (renamed from `LoadServerConfig`). Then `oidc.LoadConfig` with env overrides and validation, wired up in `cmd/hankoid`. Unit tests for validation.
@@ -440,7 +494,9 @@ oidc/
 10. **Manual check with a real client** (see `.local/LISTMONK.md`).
 11. **Docs:** README "OIDC provider" section with a config example and the cookie `same_site: lax` requirement. Update "Admin access" for `admin_access`, including the bootstrap steps.
 
-## Implementation notes
+## Updates
+
+### 2026-11-01: as built
 
 - **Sign-in label:** the client name reaches `/signin` as a server-set `?to=` parameter.
   - `frontend.Options.Labelers` lets `oidc` name an `/oidc/authorize` destination.
@@ -449,25 +505,13 @@ oidc/
 - **Callback `iss`:** authorize also adds `iss` to the callback (RFC 9207, mix-up protection). Clients that don't know it ignore it.
 - **Roles source:** the roles claim and organization access at token and userinfo time come from the admin API user record, which includes organizations and role slugs. At authorize time they come from `/sessions/validate`.
 - **Rate limit:** 10-request burst, refilling at 1/s, per peer IP and per client, in memory.
-- **`oidc genkey`:** a new CLI command. `.local/dev` uses it to create `.local/oidc-signing.pem` on first run.
+- **`oidc genkey`:** a new CLI command. `./dev` uses it to create `.local/oidc-signing.pem` on first run.
 - **Config loading:** `frontend.Config` carries the raw file and its directory. `oidc.LoadConfig(raw, publicURL, dir)` reads the top-level `oidc` key, and relative key paths resolve against the config file's directory.
 - **Upgrade guard:** `TestHankoConfigHasNoOIDCKey` fails if Hanko's config struct gains a top-level `oidc` key.
 
-## Decisions
+### 2026-11-01: security hardening
 
-- **Deployment:** single instance by default: codes use sealed blobs plus an in-memory replay set. `oidc.store: postgres` keeps codes in the `hankoid` schema for restarts and replicas (added later; see §3).
-- **Signing key:** provider-owned (rationale in §3). Configure it with `oidc.signing_key_file` or `OIDC_SIGNING_KEY`; it's generated on startup only for dev.
-- **Config location:** a top-level `oidc` key in the Hanko config file. `server.frontend` keeps `address` and `public_url`.
-- **Access:** per-client `access` with a static `users` list and/or an organization rule (`organization` + `roles`). Either rule admits the user. `access` is required; `any_user: true` opens a client to every Hanko user (changed in the security review).
-- **Public URL:** a new `server.frontend.public_url`; the issuer is `{public_url}/oidc`.
-- **Admin access:** `/admin` uses the same rule shape, as `server.frontend.admin_access`. The static `users` list bootstraps, organization and roles are optional, and `admins` stays as an alias. An empty rule denies.
-- **Roles claim:** minimal version, a per-client `roles_claim: true` that emits `roles` with slugs from `access.organization`. Name mapping, value mapping and static roles are deferred.
-
-## Open questions
-
-- None blocking. Revisit the deferred roles-claim options when a client that maps roles is added.
-
-## Security hardening (second review)
+Changes made after a security review of the first version:
 
 Changes made after a security review of this repo's code:
 
@@ -483,3 +527,8 @@ Changes made after a security review of this repo's code:
 - **Rate limiter.** Buckets are keyed per IP and per client; idle buckets are evicted, and when the table is full new keys share an overflow bucket rather than growing memory. `server.frontend.trusted_proxies` (IPs/CIDRs, shared with the rest of the frontend) makes `X-Forwarded-For` count, using the right-most untrusted address.
 - **Cookie warnings.** Startup warns when `public_url` is https but `session.cookie.secure` is false, or when `same_site` is `none`.
 - **Not done:** serving Hanko's public API on the frontend's origin (a "shared origin"), which would let the session cookie be host-only.
+
+### 2026-11-09: later proposals
+
+The optional Postgres store sketched under "Keys and statelessness" was built for authorization codes only, by [oidc-postgres-store](oidc-postgres-store.md); `oidc_clients`, `oidc_keys` and `oidc_access_tokens` weren't.
+[device-sign-in](device-sign-in.md) added the device code and refresh token grants, public clients, and resources, so web clients still get no refresh tokens but device clients do.

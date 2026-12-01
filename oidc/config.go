@@ -1,6 +1,6 @@
 // Package oidc is an OpenID Connect provider for the frontend. It signs users in with their
 // Hanko session (via the frontend's /signin page) and issues ID tokens to configured clients.
-// See PLAN.md.
+// See spec/oidc.md for how it behaves and design/oidc-provider.md for why.
 package oidc
 
 import (

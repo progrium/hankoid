@@ -1,6 +1,8 @@
 # Built-in 9P gateway
 
-The gateway puts device sign-in in front of any 9P server. Clients connect to a route on hankoid's frontend with 9P over WebSocket and an access token from `hankoid login`, and the gateway connects each one to the backend 9P server as the user the token names. The backend needs to know nothing about OIDC. It's also a reference for the resource contract described in [oidc/README.md](../oidc/README.md#protected-resources): a 9P server that does its own authentication can use introspection and the revocations feed instead.
+The gateway puts device sign-in in front of any 9P server. Clients connect to a route on hankoid's frontend with 9P over WebSocket and an access token from `hankoid login`, and the gateway connects each one to the backend 9P server as the user the token names. The backend needs to know nothing about OIDC. It's also a reference for the resource contract described in [oidc.md](oidc.md#protected-resources): a 9P server that does its own authentication can use introspection and the revocations feed instead.
+
+The reasons are in the [builtin-gateway](../design/builtin-gateway.md) proposal.
 
 ## Configuration
 
