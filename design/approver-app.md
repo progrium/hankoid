@@ -46,7 +46,7 @@ Everything lives in `apps/approver/`:
 | Section | Contents |
 |---|---|
 | JSON | A strict decoder for the request bytes: refuses duplicate keys, unknown fields, and bodies over 8 KB |
-| JOSE | base64url, the RFC 7638 thumbprint, compact JWS building, and ES256 signatures as raw `r‖s` |
+| JOSE | base64url, the RFC 7638 thumbprint, compact JWS building, ES256 signatures as raw `r‖s`, and RS256 ID token verification against the issuer's JWKS |
 | Client | `HankoidClient`: discovery, the code flow, enrollment, proofs, listing, challenges, and decisions |
 | Checks | `checkClaims`, the trusted-devices checks before signing, as one pure function |
 | Keys | `ApproverKey`: a Secure Enclave key on a phone, a software key in the Simulator and the self-test |
@@ -72,10 +72,19 @@ CryptoKit's `ECDSASignature.rawRepresentation` is already the 64-byte `r‖s` fo
 The **+** button, or a deep link `xyz.progrium.hankoid.approver:/add?issuer=<url>`, opens the Add screen.
 
 1. **Issuer.** The person types the hankoid's address, for example `localhost:8080` or `id.example.com`. The app tries `https://` and, for loopback hosts only, `http://`, appends `/oidc` if missing, and fetches `{issuer}/.well-known/openid-configuration`. It refuses the issuer unless `issuer` matches exactly, `hankoid_authenticators_endpoint` is present, and every endpoint it will call is under the same origin. An advanced field sets the client ID, `hankoid-approver` by default.
-2. **Sign in.** It runs the code flow with PKCE (`S256`), `state`, and `nonce`, for the scopes `openid profile`, with redirect `xyz.progrium.hankoid.approver:/oidc/callback`, in an `ASWebAuthenticationSession` with `prefersEphemeralWebBrowserSession = false`, so the person signs in with a passkey or passcode in a sheet that shares Safari's cookies. It redeems the code and validates the ID token's `iss`, `aud`, `nonce`, and `exp`. It doesn't verify the ID token's RS256 signature, which OIDC Core §3.1.3.7 allows for a token received directly from the token endpoint over TLS, because Apple's frameworks have no RSA JWK import and the app's trust in the issuer is already that TLS connection. It keeps only `sub` and `preferred_username`, and discards the tokens.
+2. **Sign in.** It runs the code flow with PKCE (`S256`), `state`, and `nonce`, for the scopes `openid profile`, with redirect `xyz.progrium.hankoid.approver:/oidc/callback`, in an `ASWebAuthenticationSession` with `prefersEphemeralWebBrowserSession = false`, so the person signs in with a passkey or passcode in a sheet that shares Safari's cookies. It redeems the code and verifies the ID token (below). It keeps only `sub` and `preferred_username`, and discards the tokens.
 3. **Enroll.** It generates a key, then calls `POST /oidc/authenticators/enrollments` with the JWK, a label (default "{username}'s iPhone", editable), and capabilities (default `approve:*`; an advanced list takes resource IDs for `approve:<id>`), and a proof whose `iss` is the thumbprint.
 4. **Confirm.** It shows the user code and the fingerprint (the first and last 4 bytes of the thumbprint, in hex) in large type with "Check that the browser shows the same code and fingerprint", then opens `verification_uri_complete` in a second `ASWebAuthenticationSession`. Because the person signed in moments ago in the same cookie store, the page's fresh sign-in rule is usually already met. Meanwhile it polls `GET /oidc/authenticators/enrollments/{id}` with a proof, honouring `interval` and `slow_down`.
 5. **Done.** When the poll returns the authenticator, the app checks that `issuer` is the issuer it discovered and that `user.id` is the `sub` it signed in as, closes the browser sheet, and saves the account. If the user differs, someone confirmed on another account: the app deletes the key, saves nothing, and says "Confirmed on {username}'s account, not {expected}. Remove it at /account/authenticators." with a link. Cancelled or expired enrollments delete the key and say so.
+
+**Verifying the ID token.** The app checks the ID token as OIDC Core §3.1.3.7 says, signature included:
+
+- The header's `alg` must be `RS256`, the one value hankoid's discovery lists, and `typ`, if present, `JWT`. A header with `jku`, `jwk`, `x5u`, `x5c`, or `crit` is refused.
+- The key comes from the discovery document's `jwks_uri`, which must share the issuer's origin. The app picks the key whose `kid` matches the header's, with `kty` `RSA` and, if present, `use` `sig` and `alg` `RS256`, and refuses a modulus under 2048 bits. If no key matches, it fetches the JWKS once more, for a key rotated since the last fetch, and then gives up.
+- The Security framework has no JWK import, so the app encodes `n` and `e` as a PKCS #1 `RSAPublicKey` in DER (a few lines: a `SEQUENCE` of two `INTEGER`s, with a leading zero byte where the high bit is set), creates the key with `SecKeyCreateWithData` (`kSecAttrKeyTypeRSA`, `kSecAttrKeyClassPublic`), and verifies the signature over `header.payload` with `SecKeyVerifySignature` and `.rsaSignatureMessagePKCS1v15SHA256`.
+- Then the claims: `iss` equals the discovered issuer, `aud` contains the client ID (and `azp`, if present, equals it), `nonce` equals the one the app sent, `exp` is in the future and `iat` not more than 5 minutes in the future, with 30 seconds of skew.
+
+Any failure stops adding the issuer with "{host} sent a sign-in the app couldn't verify", and nothing is saved. The JWKS is cached only for that sign-in.
 
 Signing in is only how the app learns which account it's enrolling for and gets a fresh browser session for the confirm page. It makes the app no more trusted; only the confirmed enrollment does, as [trusted-devices](trusted-devices.md) defines.
 If the app is closed during step 4, it resumes polling on the next launch with the saved key until the enrollment expires.
@@ -151,6 +160,7 @@ A real iPhone needs a paid Apple Developer account, an App ID for the bundle ID,
 
 ```sh
 approver-selftest vectors authenticator/testdata/vectors.json
+approver-selftest id-token --issuer http://localhost:8080/oidc --client hankoid-approver --nonce N TOKEN
 approver-selftest --state DIR enroll --issuer http://localhost:8080/oidc --label "bob's phone" --id-token-sub <sub>
 approver-selftest --state DIR pending
 approver-selftest --state DIR decide <ar_id> --approve --action write --duration 5m [--save-decision FILE]
@@ -158,7 +168,7 @@ approver-selftest --state DIR resend FILE
 approver-selftest --state DIR foreign-key <ar_id> --approve --action write --duration 5m
 ```
 
-`vectors` runs every case in the trusted-devices vectors the client can: strict decoding, hashes, thumbprints, proofs, `checkClaims` refusals, and signatures, and checks each passes or fails as labelled. The other commands are the app's flows without the browser steps: `enroll` prints the confirm link and polls, and takes the expected user ID in place of a sign-in. Each prints JSON, so a Go test can read it, and exits 0 on success, 1 on a refusal, and 2 on usage errors.
+`vectors` runs every case in the trusted-devices vectors the client can: strict decoding, hashes, thumbprints, proofs, `checkClaims` refusals, and signatures, and checks each passes or fails as labelled. `id-token` runs the app's ID token verification on a token, fetching discovery and the JWKS, and prints the `sub` and `preferred_username` it would keep. The other commands are the app's flows without the browser steps: `enroll` prints the confirm link and polls, and takes the expected user ID in place of a sign-in. Each prints JSON, so a Go test can read it, and exits 0 on success, 1 on a refusal, and 2 on usage errors.
 Everything above the Views section is shared, so the self-test exercises the same code the phone runs, except the Secure Enclave key and the screens.
 
 ## Rationale
@@ -169,7 +179,7 @@ Everything above the Views section is shared, so the self-test exercises the sam
 - **`.biometryCurrentSet`, not `.userPresence`.** A passcode fallback lets someone who watched the passcode approve on a stolen phone. Biometrics only, invalidated by enrolling new biometrics, matches "this person, on this phone". A person whose biometrics fail approves in the browser.
 - **`ASWebAuthenticationSession`, not a web view.** It shows the real URL, supports passkeys, shares Safari's cookies so the confirm page sees the session the person just made, and returns the redirect only to this app. A web view can do none of that safely.
 - **Signing in before enrolling, though the protocol doesn't need it.** Enrollment only needs a proof and a browser confirmation. Signing in first lets the app notice a confirmation on the wrong account, label the account correctly before it exists, and makes the confirm page's fresh sign-in already satisfied, so it's one sign-in, not two. It keeps no tokens, so it adds no lasting credential.
-- **Not verifying the ID token signature.** The ID token comes straight from the token endpoint the app just called over TLS, which OIDC Core allows instead of a signature check. Checking RS256 would mean hand-rolling RSA JWK import, and wouldn't add trust: the app trusts the issuer through that same connection.
+- **Verifying the ID token's signature, though OIDC allows skipping it.** OIDC Core lets a client that got the ID token straight from the token endpoint over TLS rely on TLS instead. A reference client should show the full check, which is what other clients will copy, and the Simulator demo runs over plain HTTP on loopback, where there's no TLS to rely on. The cost is a small DER encoder for the RSA key, since the Security framework can't import a JWK.
 - **Polling only, no push.** [trusted-devices](trusted-devices.md) defers push and defines no endpoints for it. A demo approver is used with the app open.
 - **No universal links.** They need an association file on every issuer's domain, the same reason trusted-devices gives for not using passkeys. One private-use scheme works for every issuer.
 - **A macOS self-test from the same file.** CI can't drive a phone, and a Simulator run can't press Face ID or Approve without XCUITest, which needs an Xcode project. Compiling the shared code for macOS lets a Go test run the real client against a real hankoid, and keeps everything in one file.
@@ -190,6 +200,7 @@ Nothing new on the server: the app can do only what an authenticator can, and ev
 - **Key theft:** the key is generated in the Secure Enclave, can't be exported, needs current biometrics for every signature, and isn't backed up or synced. A stolen phone is handled by revoking at `/account/authenticators`.
 - **Simulator keys** are software keys, and the label says so. The demo uses them; real use needs a phone.
 - **Issuer confusion:** each account is pinned to its discovered issuer, `aud` must be that issuer's decision URL, and every endpoint must share its origin, so one issuer can't get a decision for another. Accounts never share keys.
+- **Forged sign-in:** the ID token's RS256 signature is verified against the issuer's own JWKS, on the issuer's origin, with `alg` pinned and embedded or remote keys refused, so a tampered or substituted token can't make the app enroll for a user it didn't sign in as.
 - **Wrong account:** an enrollment confirmed by a different user than the one who signed in is discarded locally, and the app says where to revoke it.
 - **Deep links** only open screens. The code flow's redirect is handled only by the session that started it, with `state` and PKCE.
 - **Transport:** `NSAllowsLocalNetworking` allows plain HTTP only to local hosts, for the Simulator demo; issuer discovery refuses `http` for anything that isn't loopback.
@@ -207,6 +218,7 @@ Nothing new on the server: the app can do only what an authenticator can, and ev
 - [ ] The same walkthrough on a real iPhone, with `make iphone-device` and hankoid reachable over `https`, recorded in `apps/approver/README.md` with the steps that differ (the issuer address and the real Face ID prompt).
 - [ ] Scripted: `TestApproverAppDemo` in `demo` runs the five steps headless with `approver-selftest` in place of the phone, against `HANKOID_TEST_DATABASE_URL`, with alice and bob signed in through the admin API and bob's confirmation made with the same form POST the page makes: enrollment checked against bob's user ID, the gated 403 and a request, `pending` showing the request's details, a narrowed approval reaching `demo/whoami`, `resend` refused with `challenge_used` and `foreign-key` with `invalid_proof`, and after revocation `decide` exiting 1 with `authenticator_revoked` while a browser approval still works. Skipped unless `HANKOID_APPROVER_SELFTEST` names the binary; the macOS CI job sets it. Runs with `go test ./demo -run TestApproverAppDemo -v`.
 - [ ] Vectors: `approver-selftest vectors` passes every client-side case in `authenticator/testdata/vectors.json`, including a wrong `request_hash`, each tampered claim refused by `checkClaims`, duplicate keys and unknown fields refused by the strict decoder, and every signature in raw `r‖s` form: `TestApproverAppVectors` in `authenticator`, skipped without `HANKOID_APPROVER_SELFTEST`.
+- [ ] ID token verification: `approver-selftest id-token` accepts an ID token hankoid issued for `hankoid-approver`, and refuses the same token with a changed payload, a changed signature, its `alg` changed to `none` or `HS256`, a `kid` not in the JWKS, a wrong `iss`, `aud`, or `nonce`, an expired token, and a token signed by another key under the same `kid`; after a restart with a new `signing_key_file` and the old one as `previous_signing_key_file`, it accepts a token signed by the new key by refetching the JWKS once: `TestApproverAppIDToken` in `demo`, skipped without `HANKOID_APPROVER_SELFTEST`.
 - [ ] Wrong account: `approver-selftest enroll` given a different expected user ID than the one who confirms deletes the key and exits 1: part of `TestApproverAppDemo`.
 - [ ] Build: `make -C apps/approver check` builds the Simulator app, an unsigned device app, and the self-test from `Approver.swift`, with no Xcode project, and lints the plists, in the macOS CI job.
 - [ ] Simulator smoke: `make -C apps/approver sim-smoke` creates a key, signs, verifies, and round-trips an account through the Keychain inside the iOS Simulator, in the macOS CI job.
@@ -215,10 +227,10 @@ Nothing new on the server: the app can do only what an authenticator can, and ev
 
 1. `apps/approver/` with the Makefile, `Info.plist`, and the JSON, JOSE, and Keys sections of `Approver.swift`; `make check` and `make sim-smoke`.
 2. The Client and Checks sections and the self-test, with `vectors` passing against `authenticator/testdata/vectors.json`.
-3. Adding an issuer: discovery, the code flow through `ASWebAuthenticationSession`, enrollment, confirmation, and the account store.
+3. Adding an issuer: discovery, the code flow through `ASWebAuthenticationSession`, ID token verification and `approver-selftest id-token`, enrollment, confirmation, and the account store.
 4. The request list, the decision screen, signing after Face ID, error handling, and revocation.
 5. Removing an issuer, deep links, and Diagnostics.
-6. `TestApproverAppDemo` and `TestApproverAppVectors`, and the macOS CI job.
+6. `TestApproverAppDemo`, `TestApproverAppIDToken`, and `TestApproverAppVectors`, and the macOS CI job.
 7. The walkthrough in `demo/README.md`, and building and running on a phone in `apps/approver/README.md`.
 
 ## Open issues
