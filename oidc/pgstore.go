@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -53,11 +54,46 @@ func OpenPostgres(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 // session-level lock could be taken and released on different server connections. A failing
 // migration rolls back all of them. Hanko's own migrations ("hankoid migrate up") never touch
 // this schema.
+//
+// Migrate retries a few times when the schema or one of its objects turns out to exist already.
+// CREATE ... IF NOT EXISTS doesn't skip an object another transaction is still creating: it
+// waits, then fails with a unique violation once that transaction commits. Anything creating the
+// schema without the lock, such as an operator's psql, causes that. CI also hit it on Postgres 17
+// in TestMigrateConcurrently, where every migrator holds the lock; that cause isn't pinned down.
+// A fresh transaction sees the committed objects and skips them.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied []int, err error) {
 	migs, err := migrations()
 	if err != nil {
 		return nil, err
 	}
+	for attempt := 1; ; attempt++ {
+		applied, err = migrateOnce(ctx, pool, migs)
+		if err == nil || attempt == migrateAttempts || !alreadyExists(err) {
+			return applied, err
+		}
+		log.Printf("oidc: migration raced with another creator (%v); retrying", err)
+	}
+}
+
+const migrateAttempts = 3
+
+// alreadyExists reports whether err is Postgres refusing to create something that exists.
+func alreadyExists(err error) bool {
+	var pe *pgconn.PgError
+	if !errors.As(err, &pe) {
+		return false
+	}
+	switch pe.Code {
+	case "23505", // unique_violation, from a catalog's unique index
+		"42P06", // duplicate_schema
+		"42P07", // duplicate_table
+		"42710": // duplicate_object
+		return true
+	}
+	return false
+}
+
+func migrateOnce(ctx context.Context, pool *pgxpool.Pool, migs []migration) (applied []int, err error) {
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		applied = nil
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(migrationLock)); err != nil {
